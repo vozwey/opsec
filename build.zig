@@ -34,8 +34,10 @@ pub fn build(b: *std.Build) void {
     cli.addArtifactArg(exe);
     cli.addArtifactArg(driver);
     cli.addFileArg(b.path("tests/vault-v1.bin"));
+    if (b.option(bool, "allow-missing-tpm", "Allow partial test coverage when the TPM is unavailable") orelse false)
+        cli.addArg("--allow-missing-tpm");
 
-    const step = b.step("test", "Run unit and CLI tests, including hardware tests when a TPM is accessible");
+    const step = b.step("test", "Run unit and CLI tests including the required TPM lifecycle");
     step.dependOn(&tests.step);
     step.dependOn(&cli.step);
 }

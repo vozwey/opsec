@@ -32,7 +32,8 @@
 
         doCheck = true;
         checkPhase = ''
-          ${pkgs.zig}/bin/zig build test --release=safe -Dcpu=baseline -j"$NIX_BUILD_CORES"
+          # Sandboxed package builds may lack TPM access. Run the full suite on the host.
+          ${pkgs.zig}/bin/zig build test --release=safe -Dcpu=baseline -Dallow-missing-tpm=true -j"$NIX_BUILD_CORES"
         '';
 
         installPhase = ''
