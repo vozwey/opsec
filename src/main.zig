@@ -5,6 +5,34 @@ const commands = @import("commands.zig");
 const config = @import("config.zig");
 const vault = @import("vault.zig");
 
+const help =
+    \\Usage: opsec COMMAND [ARGUMENTS]
+    \\Store secrets in an encrypted vault bound to a TPM 2.0 device.
+    \\
+    \\Vault management:
+    \\  init DIR                 Create DIR/vault and set a recovery password
+    \\  status                   Show vault binding and TPM availability
+    \\  passwd                   Change the recovery password
+    \\  recover                  Bind the vault to this TPM using the password
+    \\
+    \\Secrets:
+    \\  add [--allow-empty] KEY  Read a new value from standard input
+    \\  set [--allow-empty] KEY  Replace a value from standard input
+    \\  get KEY                  Write the exact value to standard output
+    \\  del KEY                  Delete an entry
+    \\  ls                       List keys
+    \\  gen [PROFILE]            Generate a password without opening the vault
+    \\
+    \\Options:
+    \\  --allow-empty            Permit empty input for add and set
+    \\  -h, --help               Display this help and exit
+    \\      --version            Display version information and exit
+    \\
+    \\After init, set "vault_dir" to the absolute path of DIR in
+    \\~/.config/opsec/config.json. Use a private directory (mode 0700).
+    \\
+;
+
 const Command = enum { init, add, set, get, del, ls, gen, passwd, recover, status };
 
 const Cli = struct {
@@ -43,6 +71,12 @@ fn run(init: std.process.Init) !void {
     try sys.disableDumps();
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len == 2) {
+        if (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h"))
+            return sys.write(1, help);
+        if (std.mem.eql(u8, args[1], "--version"))
+            return sys.write(1, "opsec " ++ @import("build_options").version ++ "\n");
+    }
     const cli = try Cli.parse(args[1..]);
     switch (cli.command) {
         .init => try commands.initialize(init, cli.arg, try config.load(init, .kdf)),
@@ -66,7 +100,7 @@ fn run(init: std.process.Init) !void {
 pub fn main(init: std.process.Init) u8 {
     run(init) catch |err| {
         const message = switch (err) {
-            error.Usage => "usage: opsec init DIR | add/set/get/del KEY | ls | gen [PROFILE] | passwd | recover | status",
+            error.Usage => "usage: opsec COMMAND [ARGUMENTS]\nTry 'opsec --help' for more information.",
             error.InvalidKey => "expected 1–255 UTF-8 bytes without control characters",
             error.EmptyValue => "empty value refused; use --allow-empty before KEY to store it",
 

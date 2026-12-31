@@ -8,6 +8,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .strip = if (optimize == .debug) null else true,
     });
+    const options = b.addOptions();
+    const manifest = @import("build.zig.zon");
+    options.addOption([]const u8, "version", manifest.version);
+    mod.addOptions("build_options", options);
     mod.addAnonymousImport("vault-v1", .{ .root_source_file = b.path("tests/vault-v1.bin") });
 
     const exe = b.addExecutable(.{ .name = "opsec", .root_module = mod });
