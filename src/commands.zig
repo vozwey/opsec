@@ -117,8 +117,12 @@ pub fn read(init: Init, name: ?[]const u8) !void {
 }
 
 const Edit = enum { add, set, delete };
+const EditOptions = struct {
+    input: Input = .{},
+    allow_empty: bool = false,
+};
 
-pub fn edit(init: Init, operation: Edit, name: []const u8, input: Input) !void {
+pub fn edit(init: Init, operation: Edit, name: []const u8, options: EditOptions) !void {
     const path = try config.vaultDir(init);
     const dir = try storage.directory(path, .existing);
     defer sys.close(dir);
@@ -130,8 +134,9 @@ pub fn edit(init: Init, operation: Edit, name: []const u8, input: Input) !void {
     defer wipe(u8, buffer);
 
     const interactive = needs_value and tty.interactive();
-    var raw: []const u8 = "";
-    if (needs_value and !interactive) raw = try sys.read(0, buffer);
+    var value: []const u8 = "";
+    if (needs_value and !interactive)
+        value = try options.input.apply(try sys.read(0, buffer), options.allow_empty);
 
     try storage.lock(dir);
     const envelope = try load(allocator, dir);
@@ -148,12 +153,12 @@ pub fn edit(init: Init, operation: Edit, name: []const u8, input: Input) !void {
             .set => _ = try vault.get(name),
             .delete => unreachable,
         }
-        raw = try tty.hiddenLine(0, "Value: ", buffer);
+        value = try options.input.apply(try tty.hiddenLine(0, "Value: ", buffer), options.allow_empty);
     }
 
     switch (operation) {
-        .add => try vault.add(allocator, name, input.apply(raw)),
-        .set => try vault.set(name, input.apply(raw)),
+        .add => try vault.add(allocator, name, value),
+        .set => try vault.set(name, value),
         .delete => try vault.remove(name),
     }
 

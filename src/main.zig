@@ -10,17 +10,22 @@ const Command = enum { init, add, set, get, del, ls, gen, passwd, recover, statu
 const Cli = struct {
     command: Command,
     arg: []const u8 = "",
+    allow_empty: bool = false,
+
     fn parse(args: []const [:0]const u8) !Cli {
-        if (args.len < 1 or args.len > 2) return error.Usage;
+        if (args.len < 1 or args.len > 3) return error.Usage;
 
         const cmd = std.meta.stringToEnum(Command, args[0]) orelse return error.Usage;
-        const arg = if (args.len == 2) args[1] else "";
+        const allow_empty = args.len == 3 and (cmd == .add or cmd == .set) and
+            std.mem.eql(u8, args[1], "--allow-empty");
+        if (args.len == 3 and !allow_empty) return error.Usage;
+        const arg = args[args.len - 1];
 
         switch (cmd) {
             .add, .set, .get, .del => {
-                if (args.len != 2) return error.Usage;
+                if (args.len < 2) return error.Usage;
                 try vault.validateKey(arg);
-                return .{ .command = cmd, .arg = arg };
+                return .{ .command = cmd, .arg = arg, .allow_empty = allow_empty };
             },
             .init => {
                 if (args.len != 2) return error.Usage;
@@ -46,8 +51,10 @@ fn run(init: std.process.Init) !void {
         .get => try commands.read(init, cli.arg),
         .ls => try commands.read(init, null),
 
-        .add => try commands.edit(init, .add, cli.arg, try config.load(init, .input)),
-        .set => try commands.edit(init, .set, cli.arg, try config.load(init, .input)),
+        .add, .set => try commands.edit(init, if (cli.command == .add) .add else .set, cli.arg, .{
+            .input = try config.load(init, .input),
+            .allow_empty = cli.allow_empty,
+        }),
         .del => try commands.edit(init, .delete, cli.arg, .{}),
 
         .passwd => try commands.changeAccess(init, .{ .passwd = try config.load(init, .kdf) }),
@@ -61,6 +68,7 @@ pub fn main(init: std.process.Init) u8 {
         const message = switch (err) {
             error.Usage => "usage: opsec init DIR | add/set/get/del KEY | ls | gen [PROFILE] | passwd | recover | status",
             error.InvalidKey => "expected 1–255 UTF-8 bytes without control characters",
+            error.EmptyValue => "empty value refused; use --allow-empty before KEY to store it",
 
             error.KeyNotFound => "key not found",
             error.KeyExists => "key already exists",

@@ -10,14 +10,16 @@ pub const Input = struct {
     trim_newline: bool = false,
     trim_spaces: bool = false,
 
-    pub fn apply(in: Input, bytes: []const u8) []const u8 {
+    pub fn apply(in: Input, bytes: []const u8, allow_empty: bool) ![]const u8 {
         var result = bytes;
         if (in.trim_newline and mem.endsWith(u8, result, "\n")) {
             result = result[0 .. result.len - 1];
             if (mem.endsWith(u8, result, "\r")) result = result[0 .. result.len - 1];
         }
 
-        return if (in.trim_spaces) mem.trim(u8, result, " \t") else result;
+        if (in.trim_spaces) result = mem.trim(u8, result, " \t");
+        if (result.len == 0 and !allow_empty) return error.EmptyValue;
+        return result;
     }
 };
 
@@ -81,7 +83,16 @@ pub fn load(init: std.process.Init, comptime section: Section) !@FieldType(Setti
 test "only trim a single line ending, then horizontal whitespace" {
     const both: Input = .{ .trim_newline = true, .trim_spaces = true };
 
-    try std.testing.expectEqualStrings("a\n b", both.apply(" \ta\n b \t\r\n"));
-    try std.testing.expectEqualStrings("a\n", both.apply("a\n\n"));
-    try std.testing.expectEqualStrings("\xff\x00\n", (Input{}).apply("\xff\x00\n"));
+    try std.testing.expectEqualStrings("a\n b", try both.apply(" \ta\n b \t\r\n", false));
+    try std.testing.expectEqualStrings("a\n", try both.apply("a\n\n", false));
+    try std.testing.expectEqualStrings("\xff\x00\n", try (Input{}).apply("\xff\x00\n", false));
+}
+
+test "empty values require explicit consent after trimming" {
+    const both: Input = .{ .trim_newline = true, .trim_spaces = true };
+    for ([_][]const u8{ "", "\n", " \t\r\n" }) |raw| {
+        try std.testing.expectError(error.EmptyValue, both.apply(raw, false));
+        try std.testing.expectEqualStrings("", try both.apply(raw, true));
+    }
+    try std.testing.expectEqualStrings("\x00", try both.apply("\x00", false));
 }
