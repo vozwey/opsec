@@ -2,7 +2,7 @@ const std = @import("std");
 
 const sys = @import("linux.zig");
 const commands = @import("commands.zig");
-const Config = @import("config.zig").Config;
+const config = @import("config.zig");
 const vault = @import("vault.zig");
 
 const Command = enum { init, add, set, get, del, ls, gen, passwd, recover, status };
@@ -10,7 +10,6 @@ const Command = enum { init, add, set, get, del, ls, gen, passwd, recover, statu
 const Cli = struct {
     command: Command,
     arg: []const u8 = "",
-
     fn parse(args: []const [:0]const u8) !Cli {
         if (args.len < 1 or args.len > 2) return error.Usage;
 
@@ -21,12 +20,17 @@ const Cli = struct {
             .add, .set, .get, .del => {
                 if (args.len != 2) return error.Usage;
                 try vault.validateKey(arg);
+                return .{ .command = cmd, .arg = arg };
             },
-            .gen => {},
+            .init => {
+                if (args.len != 2) return error.Usage;
+                return .{ .command = cmd, .arg = arg };
+            },
+            .gen => return .{ .command = cmd, .arg = if (args.len == 1) "default" else arg },
             else => if (args.len != 1) return error.Usage,
         }
 
-        return .{ .command = cmd, .arg = if (cmd == .gen and args.len == 1) "default" else arg };
+        return .{ .command = cmd };
     }
 };
 
@@ -35,30 +39,27 @@ fn run(init: std.process.Init) !void {
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const cli = try Cli.parse(args[1..]);
-    if (cli.command == .status) return commands.status(init);
-
-    const config = try Config.load(init);
     switch (cli.command) {
-        .init => try commands.initialize(init, config.kdf),
-        .gen => try commands.generate(init, config.generator, cli.arg),
+        .init => try commands.initialize(init, cli.arg, try config.load(init, .kdf)),
+        .gen => try commands.generate(init, try config.load(init, .generator), cli.arg),
 
         .get => try commands.read(init, cli.arg),
         .ls => try commands.read(init, null),
 
-        .add => try commands.edit(init, .add, cli.arg, config.input),
-        .set => try commands.edit(init, .set, cli.arg, config.input),
-        .del => try commands.edit(init, .delete, cli.arg, config.input),
+        .add => try commands.edit(init, .add, cli.arg, try config.load(init, .input)),
+        .set => try commands.edit(init, .set, cli.arg, try config.load(init, .input)),
+        .del => try commands.edit(init, .delete, cli.arg, .{}),
 
-        .passwd => try commands.changeAccess(init, .{ .passwd = config.kdf }),
+        .passwd => try commands.changeAccess(init, .{ .passwd = try config.load(init, .kdf) }),
         .recover => try commands.changeAccess(init, .recover),
-        .status => unreachable,
+        .status => try commands.status(init),
     }
 }
 
 pub fn main(init: std.process.Init) u8 {
     run(init) catch |err| {
         const message = switch (err) {
-            error.Usage => "usage: opsec init | add/set/get/del KEY | ls | gen [PROFILE] | passwd | recover | status",
+            error.Usage => "usage: opsec init DIR | add/set/get/del KEY | ls | gen [PROFILE] | passwd | recover | status",
             error.InvalidKey => "expected 1–255 UTF-8 bytes without control characters",
 
             error.KeyNotFound => "key not found",
@@ -82,7 +83,11 @@ pub fn main(init: std.process.Init) u8 {
             error.TpmRead, error.TpmWrite => "cannot communicate with TPM",
             error.RecoveryRequired, error.InvalidBinding => "cannot verify binding, use opsec recover on a trusted TPM",
 
+            error.MissingVaultDir => "set vault_dir in ~/.config/opsec/config.json",
+            error.InvalidVaultDir => "expected an absolute vault directory without '..' components",
             error.InvalidConfig => "invalid opsec/config.json",
+            error.ConfigReadFailed => "cannot read opsec/config.json",
+            error.UnsafeConfigPermissions => "opsec/config.json must be owned by you or root and not writable by group or others",
             error.InvalidKdf => "Argon2id parameters outside supported limits",
             error.UnknownProfile => "unknown generator profile",
             error.InvalidProfile => "invalid generator length or alphabet",

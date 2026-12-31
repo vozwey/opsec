@@ -6,7 +6,8 @@ const wipe = std.crypto.secureZero;
 const sys = @import("linux.zig");
 const storage = @import("storage.zig");
 const tty = @import("terminal.zig");
-const Input = @import("config.zig").Input;
+const config = @import("config.zig");
+const Input = config.Input;
 const generator = @import("generator.zig");
 const db = @import("vault.zig");
 const crypto = @import("crypto.zig");
@@ -24,7 +25,7 @@ fn load(allocator: Allocator, dir: i32) !crypto.Envelope {
 }
 
 fn bindingStatus(init: Init) ![]const u8 {
-    const path = try storage.xdg(init, .data);
+    const path = try config.vaultDir(init);
     const dir = try storage.directory(path, .existing);
     defer sys.close(dir);
 
@@ -42,8 +43,8 @@ pub fn status(init: Init) !void {
     try sys.write(1, if (tpm.available()) "device: accessible\n" else "device: unavailable\n");
 }
 
-pub fn initialize(init: Init, kdf: crypto.Kdf) !void {
-    const path = try storage.xdg(init, .data);
+pub fn initialize(init: Init, path: []const u8, kdf: crypto.Kdf) !void {
+    try config.validateDir(path);
     try storage.ensureAbsent(path);
     try tpm.requireDevice();
 
@@ -92,7 +93,7 @@ const Snapshot = struct {
 };
 
 pub fn read(init: Init, name: ?[]const u8) !void {
-    const path = try storage.xdg(init, .data);
+    const path = try config.vaultDir(init);
     const dir = try storage.directory(path, .existing);
     defer sys.close(dir);
 
@@ -118,7 +119,7 @@ pub fn read(init: Init, name: ?[]const u8) !void {
 const Edit = enum { add, set, delete };
 
 pub fn edit(init: Init, operation: Edit, name: []const u8, input: Input) !void {
-    const path = try storage.xdg(init, .data);
+    const path = try config.vaultDir(init);
     const dir = try storage.directory(path, .existing);
     defer sys.close(dir);
     const allocator = init.arena.allocator();
@@ -165,7 +166,7 @@ pub fn edit(init: Init, operation: Edit, name: []const u8, input: Input) !void {
 const AccessChange = union(enum) { passwd: crypto.Kdf, recover };
 
 pub fn changeAccess(init: Init, change: AccessChange) !void {
-    const path = try storage.xdg(init, .data);
+    const path = try config.vaultDir(init);
     const dir = try storage.directory(path, .existing);
     defer sys.close(dir);
     try storage.lock(dir);

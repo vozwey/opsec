@@ -82,7 +82,7 @@
 
           config = lib.mkIf cfg.enable {
             home.packages = [ cfg.package ];
-            xdg.configFile."opsec/config.json".text = builtins.toJSON cfg.settings;
+            home.file.".config/opsec/config.json".text = builtins.toJSON cfg.settings;
           };
         };
     };

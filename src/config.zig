@@ -1,8 +1,10 @@
 const std = @import("std");
 const mem = std.mem;
+const linux = std.os.linux;
 
 const storage = @import("storage.zig");
 const Kdf = @import("crypto.zig").Kdf;
+const Profiles = @import("generator.zig").Profiles;
 
 pub const Input = struct {
     trim_newline: bool = false,
@@ -19,24 +21,62 @@ pub const Input = struct {
     }
 };
 
-pub const Config = struct {
-    input: Input = .{},
-    kdf: Kdf = .{},
-    generator: @import("generator.zig").Profiles = .{},
-
-    pub fn load(init: std.process.Init) !Config {
-        const path = try storage.xdg(init, .config);
-        const allocator = init.arena.allocator();
-        const bytes = storage.readFile(allocator, std.os.linux.AT.FDCWD, path, 128 * 1024, .public) catch |err| {
-            if (err == error.FileNotFound) return .{};
-            return err;
-        };
-
-        const config = std.json.parseFromSliceLeaky(Config, allocator, bytes, .{}) catch return error.InvalidConfig;
-        try config.kdf.validate();
-        return config;
+// Keep strict top-level field names while decoding only the requested section.
+const Unused = struct {
+    pub fn jsonParse(_: mem.Allocator, source: anytype, _: std.json.ParseOptions) !Unused {
+        try source.skipValue();
+        return .{};
     }
 };
+
+const Section = enum { vault_dir, input, kdf, generator };
+
+fn Settings(comptime section: Section) type {
+    return struct {
+        vault_dir: if (section == .vault_dir) []const u8 else Unused = if (section == .vault_dir) "" else .{},
+        input: if (section == .input) Input else Unused = .{},
+        kdf: if (section == .kdf) Kdf else Unused = .{},
+        generator: if (section == .generator) Profiles else Unused = .{},
+    };
+}
+
+pub fn validateDir(path: []const u8) !void {
+    if (!mem.startsWith(u8, path, "/") or mem.indexOfScalar(u8, path, 0) != null)
+        return error.InvalidVaultDir;
+    var parts = mem.tokenizeScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (mem.eql(u8, part, "..")) return error.InvalidVaultDir;
+    }
+}
+
+pub fn vaultDir(init: std.process.Init) ![]const u8 {
+    const path = try load(init, .vault_dir);
+    if (path.len == 0) return error.MissingVaultDir;
+    try validateDir(path);
+    return path;
+}
+
+pub fn load(init: std.process.Init, comptime section: Section) !@FieldType(Settings(section), @tagName(section)) {
+    const allocator = init.arena.allocator();
+    const home = init.environ_map.get("HOME") orelse return error.MissingHome;
+    if (!mem.startsWith(u8, home, "/")) return error.UnsafePath;
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/.config/opsec/config.json", .{home}, 0);
+    const bytes = storage.readFile(allocator, linux.AT.FDCWD, path, 128 * 1024, .config) catch |err| switch (err) {
+        error.FileNotFound => {
+            // A dangling config.json link is a configuration error, not an absent file.
+            var info: linux.Statx = undefined;
+            if (linux.errno(linux.statx(linux.AT.FDCWD, path, linux.AT.SYMLINK_NOFOLLOW, .BASIC_STATS, &info)) == .NOENT)
+                return @field(Settings(section){}, @tagName(section));
+            return error.ConfigReadFailed;
+        },
+        error.UnsafeConfigPermissions => return err,
+        else => return error.ConfigReadFailed,
+    };
+
+    const config = std.json.parseFromSliceLeaky(Settings(section), allocator, bytes, .{}) catch return error.InvalidConfig;
+    if (section == .kdf) try config.kdf.validate();
+    return @field(config, @tagName(section));
+}
 
 test "only trim a single line ending, then horizontal whitespace" {
     const both: Input = .{ .trim_newline = true, .trim_spaces = true };

@@ -12,35 +12,25 @@ fn stat(fd: i32) !linux.Statx {
     return info;
 }
 
-pub fn readFile(allocator: mem.Allocator, dir: i32, name: [*:0]const u8, limit: usize, access: enum { private, public }) ![]u8 {
+pub fn readFile(allocator: mem.Allocator, dir: i32, name: [*:0]const u8, limit: usize, access: enum { private, config }) ![]u8 {
     const private = access == .private;
     const fd = try sys.open(dir, name, .{ .CLOEXEC = true, .NOFOLLOW = private, .NONBLOCK = true }, 0);
     defer sys.close(fd);
 
     const info = try stat(fd);
     if (info.mode & linux.S.IFMT != linux.S.IFREG) return error.UnsafePath;
-    if (private and (info.uid != linux.getuid() or info.mode & 0o077 != 0)) return error.UnsafePermissions;
+    switch (access) {
+        .private => if (info.uid != linux.getuid() or info.mode & 0o077 != 0) return error.UnsafePermissions,
+        // Home Manager links to a read-only Nix store file. Check the opened target.
+        .config => if ((info.uid != linux.getuid() and info.uid != 0) or info.mode & 0o022 != 0)
+            return error.UnsafeConfigPermissions,
+    }
     if (info.size > limit) return error.TooLarge;
 
     const buf = try allocator.alloc(u8, info.size + 1);
     const bytes = try sys.read(fd, buf);
     if (bytes.len != info.size) return error.ReadFailed;
     return bytes;
-}
-
-pub fn xdg(init: std.process.Init, comptime kind: enum { config, data }) ![:0]const u8 {
-    const allocator = init.arena.allocator();
-    const env = init.environ_map;
-    const suffix = if (kind == .config) "/opsec/config.json" else "/opsec";
-
-    if (env.get(if (kind == .config) "XDG_CONFIG_HOME" else "XDG_DATA_HOME")) |base| {
-        if (mem.startsWith(u8, base, "/")) return std.fmt.allocPrintSentinel(allocator, "{s}" ++ suffix, .{base}, 0);
-    }
-
-    const home = env.get("HOME") orelse return error.MissingHome;
-    if (!mem.startsWith(u8, home, "/")) return error.UnsafePath;
-    const fallback = if (kind == .config) "/.config" else "/.local/share";
-    return std.fmt.allocPrintSentinel(allocator, "{s}" ++ fallback ++ suffix, .{home}, 0);
 }
 
 const dir_flags: linux.O = .{ .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true };
