@@ -98,7 +98,7 @@ pub fn main(init: std.process.Init) u8 {
             error.UnsafeConfigPermissions => "opsec/config.json must be owned by you or root and not writable by group or others",
             error.InvalidKdf => "Argon2id parameters outside supported limits",
             error.UnknownProfile => "unknown generator profile",
-            error.InvalidProfile => "invalid generator length or alphabet",
+            error.InvalidProfile => "invalid generator length or alphabet (at least two distinct symbols required)",
             error.DuplicateSymbol => "duplicate symbol in generator alphabet",
 
             error.UnsafePermissions => "expected private, user-owned vault directory (0700) and file (0600)",

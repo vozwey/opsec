@@ -33,6 +33,7 @@ const Profile = struct {
             }
             try symbols.append(allocator, symbol);
         }
+        if (symbols.items.len < 2) return error.InvalidProfile;
 
         var seed: [32]u8 = undefined;
         defer std.crypto.secureZero(u8, &seed);
